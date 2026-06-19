@@ -9,7 +9,7 @@ import asyncio
 import json
 import logging
 import time
-from typing import Dict, List, Set, Optional, Any
+from typing import Dict, List, Set, Optional, Any, Tuple
 from leadersync.config import get_random_election_timeout, CLUSTER_NODES, HEARTBEAT_INTERVAL
 from leadersync.network import send_rpc, global_network
 
