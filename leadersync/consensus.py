@@ -143,7 +143,10 @@ class RaftNode:
                 
             if self.server:
                 self.server.close()
-                await self.server.wait_closed()
+                try:
+                    await asyncio.wait_for(self.server.wait_closed(), timeout=0.02)
+                except asyncio.TimeoutError:
+                    pass
                 self.server = None
                 
             self.log_state("Node stopped.")
@@ -210,7 +213,7 @@ class RaftNode:
             
         async def send_and_count(peer_id: int):
             nonlocal votes
-            response = await send_rpc(self.node_id, peer_id, "RequestVote", vote_request)
+            response = await send_rpc(self.node_id, peer_id, "RequestVote", vote_request, timeout=0.05)
             
             async with self.lock:
                 # Ensure node is still candidate, running, and in the same election term
@@ -312,7 +315,7 @@ class RaftNode:
                     "is_heartbeat": len(entries) == 0
                 }))
 
-            response = await send_rpc(self.node_id, peer_id, "AppendEntries", payload)
+            response = await send_rpc(self.node_id, peer_id, "AppendEntries", payload, timeout=0.03)
             
             async with self.lock:
                 if not self.is_running or self.state != "leader":
@@ -406,7 +409,10 @@ class RaftNode:
     async def handle_connection(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
         """Handles incoming socket TCP connections on this node's port."""
         try:
-            line = await reader.readline()
+            try:
+                line = await asyncio.wait_for(reader.readline(), timeout=0.05)
+            except asyncio.TimeoutError:
+                return
             if not line:
                 return
             
@@ -461,6 +467,7 @@ class RaftNode:
             self.state = "follower"
             self.voted_for = None
             self.leader_id = None
+            self.last_heartbeat_time = time.time()  # Reset election timer to prevent cascading timeouts
             await self.notify_status_update()
 
         # 2. Check candidate eligibility
@@ -515,6 +522,7 @@ class RaftNode:
             self.state = "follower"
             self.voted_for = None
             self.leader_id = leader_id
+            self.last_heartbeat_time = time.time()  # Reset election timer immediately
             await self.notify_status_update()
             
         elif leader_term == self.current_term:

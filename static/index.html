@@ -68,17 +68,68 @@
                     <h3>Fault Injection Engine</h3>
                     <p class="section-desc">Simulate split-brain scenarios and partition nodes into isolated networks.</p>
                     
-                    <div class="partition-buttons">
-                        <button class="btn btn-danger" onclick="applyPartitionPreset(1)">
-                            Partition [1, 2] | [3, 4, 5]
-                        </button>
-                        <button class="btn btn-danger" onclick="applyPartitionPreset(2)">
-                            Isolate Node 5 [1,2,3,4] | [5]
-                        </button>
-                        <button class="btn btn-success" id="btn-heal" onclick="healPartitions()">
-                            Heal Network Partitions
+                    <!-- Dynamic Status Banner -->
+                    <div class="network-status-banner status-healthy" id="network-status-banner">
+                        <span class="pulse-dot"></span>
+                        <span class="status-text">Network State: Healthy</span>
+                    </div>
+
+                    <!-- Presets Grid -->
+                    <div class="partition-presets">
+                        <div class="preset-card" id="preset-card-1" onclick="applyPartitionPreset(1)">
+                            <div class="preset-card-header">
+                                <span class="preset-name">Split-Brain</span>
+                                <span class="preset-split">2 vs 3</span>
+                            </div>
+                            <p class="preset-desc">Partitions cluster into two networks: [1,2] | [3,4,5]</p>
+                        </div>
+                        
+                        <div class="preset-card" id="preset-card-2" onclick="applyPartitionPreset(2)">
+                            <div class="preset-card-header">
+                                <span class="preset-name">Isolate Node 5</span>
+                                <span class="preset-split">4 vs 1</span>
+                            </div>
+                            <p class="preset-desc">Isolates Node 5 from all other cluster nodes.</p>
+                        </div>
+                    </div>
+
+                    <!-- Custom Builder -->
+                    <div class="custom-builder-section">
+                        <div class="builder-header">
+                            <span>Custom Partition Builder</span>
+                        </div>
+                        <p class="builder-desc">Assign nodes to Group A or Group B, then apply the partition.</p>
+                        <div class="custom-node-selector">
+                            <div class="node-selection-avatar group-a" id="node-avatar-1" onclick="toggleCustomNodeGroup(1)">
+                                <span class="avatar-num">1</span>
+                                <span class="avatar-group-tag">A</span>
+                            </div>
+                            <div class="node-selection-avatar group-a" id="node-avatar-2" onclick="toggleCustomNodeGroup(2)">
+                                <span class="avatar-num">2</span>
+                                <span class="avatar-group-tag">A</span>
+                            </div>
+                            <div class="node-selection-avatar group-a" id="node-avatar-3" onclick="toggleCustomNodeGroup(3)">
+                                <span class="avatar-num">3</span>
+                                <span class="avatar-group-tag">A</span>
+                            </div>
+                            <div class="node-selection-avatar group-a" id="node-avatar-4" onclick="toggleCustomNodeGroup(4)">
+                                <span class="avatar-num">4</span>
+                                <span class="avatar-group-tag">A</span>
+                            </div>
+                            <div class="node-selection-avatar group-a" id="node-avatar-5" onclick="toggleCustomNodeGroup(5)">
+                                <span class="avatar-num">5</span>
+                                <span class="avatar-group-tag">A</span>
+                            </div>
+                        </div>
+                        <button class="btn btn-primary" id="btn-apply-custom" onclick="applyCustomPartition()">
+                            Apply Custom Partition
                         </button>
                     </div>
+
+                    <!-- Heal Button -->
+                    <button class="btn btn-success" id="btn-heal" onclick="healPartitions()">
+                        Heal Network Partitions
+                    </button>
                 </div>
 
                 <!-- Node Status Actions List -->

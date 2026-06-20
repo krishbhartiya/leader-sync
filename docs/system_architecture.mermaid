@@ -1,0 +1,79 @@
+flowchart TB
+    %% Styling Definitions
+    classDef client fill:#e0f7fa,stroke:#00acc1,stroke-width:2px,color:#004d40;
+    classDef server fill:#efebe9,stroke:#8d6e63,stroke-width:2px,color:#3e2723;
+    classDef manager fill:#ede7f6,stroke:#7e57c2,stroke-width:2px,color:#311b92;
+    classDef network fill:#ffebee,stroke:#ef5350,stroke-width:2px,color:#b71c1c;
+    classDef nodeLeader fill:#e0f2f1,stroke:#009688,stroke-width:3px,color:#004d40;
+    classDef nodeFollower fill:#eceff1,stroke:#607d8b,stroke-width:2px,color:#263238;
+    classDef database fill:#fff8e1,stroke:#ffb300,stroke-width:2px,color:#ff6f00;
+
+    subgraph ClientTier ["Client Tier (Browser Web UI)"]
+        Browser["Dashboard UI (Glassmorphic HTML/CSS/JS)"]:::client
+        CanvasTopology["HTML5 Canvas (Real-Time Topology Graph)"]:::client
+        Browser --> CanvasTopology
+    end
+
+    subgraph WebServerTier ["FastAPI Application (Port 8000)"]
+        direction TB
+        Static["Static Asset Server (Serves Frontend)"]:::server
+        WSBroker["WebSocket Telemetry Broker (/ws)"]:::server
+        APIServer["REST API Router (/api/propose, /api/partition, etc.)"]:::server
+    end
+
+    subgraph ClusterManagement ["Orchestration & Simulation Controller"]
+        ClusterMgr["Cluster Manager (cluster_manager.py)"]:::manager
+    end
+
+    subgraph NetworkSimulation ["Simulated Transport Layer"]
+        NetManager["Network Manager / Filter (global_network)"]:::network
+    end
+
+    subgraph RaftCluster ["5-Node Raft Consensus Cluster (Ports 8001-8005)"]
+        direction LR
+        Node1["Raft Node 1 (Leader)"]:::nodeLeader
+        Node2["Raft Node 2 (Follower)"]:::nodeFollower
+        Node3["Raft Node 3 (Follower)"]:::nodeFollower
+        Node4["Raft Node 4 (Follower)"]:::nodeFollower
+        Node5["Raft Node 5 (Follower)"]:::nodeFollower
+    end
+
+    subgraph NodeInternal ["Raft Node Internal Structure (Typical)"]
+        direction TB
+        RaftEngine["Consensus Engine (consensus.py)"]:::manager
+        TCPServer["asyncio TCP Socket Server"]:::server
+        Log["Replicated Log (List of Dicts)"]:::database
+        KVStore["State Machine KV Store (Dict)"]:::database
+
+        TCPServer <--> RaftEngine
+        RaftEngine --> Log
+        RaftEngine --> KVStore
+    end
+
+    %% Client UI to Web Server Relations
+    Browser -.->|"1. Serves UI Assets"| Static
+    Browser <-->|"2. WebSockets (Live Telemetry, RPC Pulses, Logs)"| WSBroker
+    Browser -->|"3. HTTP POST Requests (Proposals & Fault Injections)"| APIServer
+
+    %% Web Server to Cluster Manager Relations
+    APIServer -->|"4. Route API Requests"| ClusterMgr
+    ClusterMgr -.->|"5. Push Telemetry Updates"| WSBroker
+
+    %% Cluster Manager to Nodes and Network Manager
+    ClusterMgr -->|"6. Apply Node Crash/Revive"| NetManager
+    ClusterMgr -->|"7. Route KV Write Proposal to Leader"| Node1
+    ClusterMgr -->|"8. Set Network Partitions"| NetManager
+
+    %% RPC Mesh Network Routing via Network Partition Filter
+    Node1 <-->|"RequestVote / AppendEntries RPCs (Through can_communicate check)"| NetManager
+    Node2 <--> NetManager
+    Node3 <--> NetManager
+    Node4 <--> NetManager
+    Node5 <--> NetManager
+
+    %% Internal representation mapping
+    Node1 -.->|"Runs instance of"| RaftEngine
+    Node2 -.->|"Runs instance of"| RaftEngine
+
+    %% Logging/State Notifications from Node Engine back to Cluster Manager
+    RaftEngine -.->|"Broadcast State & Log Events"| ClusterMgr

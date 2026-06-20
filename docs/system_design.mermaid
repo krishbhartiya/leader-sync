@@ -1,0 +1,105 @@
+flowchart LR
+    %% ==========================================
+    %% COLOR SCHEME & STYLING DEFINITIONS (OBSIDIAN DARK)
+    %% ==========================================
+    classDef clientNode fill:#1e1b4b,stroke:#a855f7,stroke-width:2px,color:#e9d5ff;
+    classDef stateNode fill:#1e293b,stroke:#00e5ff,stroke-width:2px,color:#e2e8f0;
+    classDef candidateNode fill:#1e293b,stroke:#f59e0b,stroke-width:2px,color:#fef3c7;
+    classDef leaderNode fill:#064e3b,stroke:#10b981,stroke-width:3px,color:#ecfdf5;
+    classDef actionNode fill:#312e81,stroke:#6366f1,stroke-width:2px,color:#e0e7ff;
+    classDef decisionNode fill:#0f172a,stroke:#64748b,stroke-width:2px,color:#cbd5e0;
+    classDef databaseNode fill:#1e293b,stroke:#eab308,stroke-width:2px,color:#fef08a;
+    classDef failNode fill:#450a0a,stroke:#ef4444,stroke-width:2px,color:#fee2e2;
+
+    %% ==========================================
+    %% SUBGRAPH 1: STATE LIFECYCLE
+    %% ==========================================
+    subgraph StateLifecycle ["🔄 Raft Cluster Node State Machine"]
+        direction TB
+        Init(["🚀 Node Initialized"]):::actionNode
+        Follower(["⏱️ Follower State"]):::stateNode
+        Candidate(["🗳️ Candidate State"]):::candidateNode
+        Leader(["👑 Leader State"]):::leaderNode
+
+        Init --> Follower
+        Follower -->|"Election Timeout Expired"| Candidate
+        
+        Candidate -->|"Vote Collection Loop"| VoteSelf[["Increment Term & Request Votes"]]:::actionNode
+        VoteSelf --> CheckVotes{"Majority Granted?"}:::decisionNode
+        
+        CheckVotes -->|"Yes"| Leader
+        CheckVotes -->|"No / Split Vote Timeout"| Candidate
+        CheckVotes -->|"AppendEntries from Higher Term"| Follower
+    end
+
+    %% ==========================================
+    %% SUBGRAPH 2: LEADER ROUTINES
+    %% ==========================================
+    subgraph LeaderRoutines ["⚡ Leader Lease & Heartbeat Loop"]
+        direction TB
+        LeaderInit[["Initialize Peer Indexes"]]:::actionNode
+        SendHeartbeat[["Broadcast Heartbeats (50ms)"]]:::actionNode
+        QuorumCheck{"Quorum Responded?"}:::decisionNode
+        MaintainLeader(["👑 Keep Leadership State"]):::leaderNode
+        DemoteFollower[["⚠️ Demote Node (Quorum Loss)"]]:::failNode
+
+        LeaderInit --> SendHeartbeat
+        SendHeartbeat --> QuorumCheck
+        QuorumCheck -->|"Yes (Majority OK)"| MaintainLeader
+        QuorumCheck -->|"No (Lease Expired)"| DemoteFollower
+    end
+
+    %% ==========================================
+    %% SUBGRAPH 3: WRITE & LOG REPLICATION PATH
+    %% ==========================================
+    subgraph WritePath ["📥 Replicated State Machine - Write Path"]
+        direction TB
+        ClientReq(["📥 POST /api/propose (Write Proposal)"]):::clientNode
+        CheckLeader{"Is Node Leader?"}:::decisionNode
+        RedirectClient[["❌ Redirect to Leader"]]:::failNode
+        AppendLog[["📝 Append Entry to Log"]]:::actionNode
+        SendAppend[["Replicate via AppendEntries"]]:::actionNode
+        ConsCheck{"Log Consistent?"}:::decisionNode
+        Backtrack[["Backtrack Index & Retry"]]:::actionNode
+        FollowerCommit[["Apply to Follower Store"]]:::actionNode
+        LeaderCommit[["Apply & Commit Entry"]]:::actionNode
+        RespondClient(["✅ Return Success to Client"]):::clientNode
+
+        LogStore[("Replicated Log Database")]:::databaseNode
+        KVStore[("State Machine KV Store")]:::databaseNode
+
+        ClientReq --> CheckLeader
+        CheckLeader -->|"No"| RedirectClient
+        CheckLeader -->|"Yes"| AppendLog
+
+        AppendLog --> LogStore
+        AppendLog --> SendAppend
+
+        SendAppend --> ConsCheck
+        ConsCheck -->|"No"| Backtrack
+        Backtrack --> SendAppend
+        ConsCheck -->|"Yes"| FollowerCommit
+
+        FollowerCommit --> LeaderCommit
+        LeaderCommit --> KVStore
+        LeaderCommit --> RespondClient
+    end
+
+    %% ==========================================
+    %% CROSS-SUBGRAPH SYSTEM FLOW LINKAGE
+    %% ==========================================
+    Leader -.->|"Enters"| LeaderInit
+    DemoteFollower -.->|"Returns to"| Follower
+    MaintainLeader -.->|"Drives replication flow as Leader"| ClientReq
+    Follower -.->|"Processes incoming checks"| ConsCheck
+
+    %% Link Styling (Success = Green, Neutral/Transition = Cyan/Amber, Failure/Alert = Red)
+    linkStyle 1 stroke:#f59e0b,stroke-width:2px;          % Follower -> Candidate (Timeout)
+    linkStyle 4 stroke:#10b981,stroke-width:3px;          % CheckVotes -> Leader (Elected)
+    linkStyle 5 stroke:#ef4444,stroke-width:2px;          % CheckVotes -> Candidate (Retry)
+    linkStyle 6 stroke:#ef4444,stroke-width:2px;          % CheckVotes -> Follower (Step down)
+    linkStyle 10 stroke:#ef4444,stroke-width:2px;         % QuorumCheck -> DemoteFollower (Lease fail)
+    linkStyle 12 stroke:#ef4444,stroke-width:2px;         % CheckLeader -> RedirectClient (Not leader)
+    linkStyle 17 stroke:#ef4444,stroke-width:2px;         % ConsCheck -> Backtrack (Conflict)
+    linkStyle 19 stroke:#10b981,stroke-width:2px;         % ConsCheck -> FollowerCommit (Success)
+    linkStyle 22 stroke:#10b981,stroke-width:3px;         % LeaderCommit -> RespondClient (Commit Success)

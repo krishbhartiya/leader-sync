@@ -10,6 +10,7 @@ let nodesData = {};
 let particles = [];
 let partitions = [];
 const nodePositions = {}; // Stores { x, y } for node coordinates
+let customNodeGroups = { 1: 'A', 2: 'A', 3: 'A', 4: 'A', 5: 'A' };
 
 // Canvas initialization
 const canvas = document.getElementById('topology-canvas');
@@ -92,6 +93,7 @@ function handleSocketMessage(msg) {
         } else {
             indicator.style.opacity = '0';
         }
+        updatePartitionUIState();
     }
 }
 
@@ -228,6 +230,35 @@ function drawTopology() {
         const pos = nodePositions[nodeId];
         if (!pos) return;
 
+        // Custom Group Halos (if partitioned)
+        if (partitions.length > 0 && !node.is_crashed) {
+            let groupIdx = -1;
+            for (let idx = 0; idx < partitions.length; idx++) {
+                if (partitions[idx].includes(Number(nodeId))) {
+                    groupIdx = idx;
+                    break;
+                }
+            }
+            if (groupIdx !== -1) {
+                ctx.beginPath();
+                ctx.arc(pos.x, pos.y, 48, 0, 2 * Math.PI);
+                let haloColor = groupIdx === 0 ? 'rgba(138, 43, 226, 0.05)' : 'rgba(0, 255, 255, 0.05)';
+                let strokeColor = groupIdx === 0 ? 'rgba(138, 43, 226, 0.25)' : 'rgba(0, 255, 255, 0.25)';
+                ctx.fillStyle = haloColor;
+                ctx.strokeStyle = strokeColor;
+                ctx.lineWidth = 1.5;
+                ctx.setLineDash([3, 3]);
+                ctx.fill();
+                ctx.stroke();
+                ctx.setLineDash([]);
+                
+                // Group label floating above node
+                ctx.font = 'bold 8px Outfit';
+                ctx.fillStyle = groupIdx === 0 ? colors.follower : colors.leader;
+                ctx.fillText(`NET ${groupIdx === 0 ? 'A' : 'B'}`, pos.x, pos.y - 44);
+            }
+        }
+
         let nodeColor = colors.follower;
         let shadowColor = 'rgba(138, 43, 226, 0.2)';
         
@@ -323,7 +354,7 @@ function checkIsPartitioned(a, b) {
 function updateNodeActionCards() {
     const list = document.getElementById('node-action-cards');
     list.innerHTML = '';
-
+ 
     Object.keys(nodesData).sort().forEach(nodeId => {
         const node = nodesData[nodeId];
         const card = document.createElement('div');
@@ -331,7 +362,16 @@ function updateNodeActionCards() {
         
         let stateClass = node.is_crashed ? 'crashed' : node.state;
         let roleDisplay = node.is_crashed ? 'offline' : node.state;
-
+        
+        let btnText = node.is_crashed ? 'Revive' : 'Crash';
+        let btnClass = node.is_crashed ? 'revive' : 'crash';
+        let btnDisabled = '';
+        
+        if (node.is_transitioning) {
+            btnText = node.is_crashed ? 'Crashing...' : 'Reviving...';
+            btnDisabled = 'disabled';
+        }
+ 
         card.innerHTML = `
             <div class="node-info-stub">
                 <span class="node-bullet ${stateClass}"></span>
@@ -343,9 +383,8 @@ function updateNodeActionCards() {
                     </div>
                 </div>
             </div>
-            <button class="node-control-btn ${node.is_crashed ? 'revive' : 'crash'}" 
-                    onclick="toggleNodeState(${nodeId}, ${node.is_crashed})">
-                ${node.is_crashed ? 'Revive' : 'Crash'}
+            <button class="node-control-btn ${btnClass}" ${btnDisabled} onclick="toggleNodeState(${nodeId})">
+                ${btnText}
             </button>
         `;
         list.appendChild(card);
@@ -467,17 +506,38 @@ function clearConsole() {
 }
 
 // API Calls & Node Toggles
-async function toggleNodeState(nodeId, isCrashed) {
-    const action = isCrashed ? 'revive' : 'crash';
+async function toggleNodeState(nodeId) {
+    const node = nodesData[nodeId];
+    if (!node) return;
+    
+    // Set transition state
+    node.is_transitioning = true;
+    const wasCrashed = node.is_crashed;
+    node.is_crashed = !wasCrashed; // Optimistic crash state toggle
+    node.state = wasCrashed ? 'follower' : 'crashed'; // Optimistic state
+    
+    // Re-render UI immediately
+    updateNodeActionCards();
+    
+    const action = wasCrashed ? 'revive' : 'crash';
     try {
         const res = await fetch(`/api/nodes/${nodeId}/${action}`, { method: 'POST' });
         if (res.ok) {
-            addSystemLog(`Command Success: Node ${nodeId} ${isCrashed ? 'revived' : 'crashed'}.`);
+            addSystemLog(`Command Success: Node ${nodeId} ${wasCrashed ? 'revived' : 'crashed'}.`);
         } else {
             console.error(`Failed to toggle Node ${nodeId}`);
+            // Revert on failure
+            node.is_crashed = wasCrashed;
+            node.state = wasCrashed ? 'crashed' : 'follower';
         }
     } catch (e) {
         console.error(e);
+        // Revert on network error
+        node.is_crashed = wasCrashed;
+        node.state = wasCrashed ? 'crashed' : 'follower';
+    } finally {
+        node.is_transitioning = false;
+        updateNodeActionCards();
     }
 }
 
@@ -557,6 +617,126 @@ document.getElementById('propose-form').addEventListener('submit', async (e) => 
     }, 4000);
 });
 
+// Interactive Custom Partition Builder Functions
+function toggleCustomNodeGroup(nodeId) {
+    const avatar = document.getElementById(`node-avatar-${nodeId}`);
+    if (!avatar) return;
+    
+    if (customNodeGroups[nodeId] === 'A') {
+        customNodeGroups[nodeId] = 'B';
+        avatar.className = "node-selection-avatar group-b";
+        avatar.querySelector('.avatar-group-tag').innerText = 'B';
+    } else {
+        customNodeGroups[nodeId] = 'A';
+        avatar.className = "node-selection-avatar group-a";
+        avatar.querySelector('.avatar-group-tag').innerText = 'A';
+    }
+}
+
+async function applyCustomPartition() {
+    let groupA = [];
+    let groupB = [];
+    for (let nid = 1; nid <= 5; nid++) {
+        if (customNodeGroups[nid] === 'A') {
+            groupA.push(nid);
+        } else {
+            groupB.push(nid);
+        }
+    }
+    
+    // If one group is empty, heal partitions
+    if (groupA.length === 0 || groupB.length === 0) {
+        await healPartitions();
+        return;
+    }
+    
+    const payload = { partitions: [groupA, groupB] };
+    try {
+        const res = await fetch('/api/partition', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload)
+        });
+        if (res.ok) {
+            addSystemLog(`Custom partition applied: [${groupA.join(',')}] | [${groupB.join(',')}]`);
+        }
+    } catch (e) {
+        console.error("Failed to apply custom partition:", e);
+    }
+}
+
+function updatePartitionUIState() {
+    const banner = document.getElementById('network-status-banner');
+    const healBtn = document.getElementById('btn-heal');
+    const card1 = document.getElementById('preset-card-1');
+    const card2 = document.getElementById('preset-card-2');
+    
+    if (!banner || !healBtn) return;
+    
+    if (partitions.length > 0) {
+        banner.className = "network-status-banner status-partitioned";
+        banner.querySelector('.status-text').innerText = `Network State: Partitioned (${partitions.map(p => `[${p.join(',')}]`).join(' | ')})`;
+        healBtn.classList.add('active-heal');
+        
+        const isPreset1 = matchesPartitionPreset(partitions, [[1, 2], [3, 4, 5]]);
+        const isPreset2 = matchesPartitionPreset(partitions, [[1, 2, 3, 4], [5]]);
+        
+        if (isPreset1) {
+            if (card1) card1.classList.add('active');
+            if (card2) card2.classList.remove('active');
+        } else if (isPreset2) {
+            if (card1) card1.classList.remove('active');
+            if (card2) card2.classList.add('active');
+        } else {
+            if (card1) card1.classList.remove('active');
+            if (card2) card2.classList.remove('active');
+        }
+
+        // Sync Custom Builder selection UI with active partition
+        if (partitions.length >= 2) {
+            partitions[0].forEach(nid => {
+                customNodeGroups[nid] = 'A';
+                const avatar = document.getElementById(`node-avatar-${nid}`);
+                if (avatar) {
+                    avatar.className = "node-selection-avatar group-a";
+                    avatar.querySelector('.avatar-group-tag').innerText = 'A';
+                }
+            });
+            partitions[1].forEach(nid => {
+                customNodeGroups[nid] = 'B';
+                const avatar = document.getElementById(`node-avatar-${nid}`);
+                if (avatar) {
+                    avatar.className = "node-selection-avatar group-b";
+                    avatar.querySelector('.avatar-group-tag').innerText = 'B';
+                }
+            });
+        }
+    } else {
+        banner.className = "network-status-banner status-healthy";
+        banner.querySelector('.status-text').innerText = "Network State: Healthy";
+        healBtn.classList.remove('active-heal');
+        if (card1) card1.classList.remove('active');
+        if (card2) card2.classList.remove('active');
+        
+        // Reset Custom Builder selection UI
+        for (let nid = 1; nid <= 5; nid++) {
+            customNodeGroups[nid] = 'A';
+            const avatar = document.getElementById(`node-avatar-${nid}`);
+            if (avatar) {
+                avatar.className = "node-selection-avatar group-a";
+                avatar.querySelector('.avatar-group-tag').innerText = 'A';
+            }
+        }
+    }
+}
+
+function matchesPartitionPreset(p1, p2) {
+    if (p1.length !== p2.length) return false;
+    const norm1 = p1.map(group => [...group].sort((a,b)=>a-b).join(',')).sort().join('|');
+    const norm2 = p2.map(group => [...group].sort((a,b)=>a-b).join(',')).sort().join('|');
+    return norm1 === norm2;
+}
+
 // App init listeners
 window.addEventListener('resize', () => {
     resizeCanvas();
@@ -569,3 +749,4 @@ resizeCanvas();
 updateNodeCoordinates();
 drawTopology();
 addSystemLog("LeaderSync topology visualization initialized.");
+updatePartitionUIState();
